@@ -1,0 +1,632 @@
+%%%%%%%% CSE 599J / ICML 2027 SUBMISSION %%%%%%%%%%%%%%%%%
+
+\documentclass{article}
+
+% Recommended, but optional, packages for figures and better typesetting:
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{booktabs} % for professional tables
+\usepackage{enumitem}
+
+% hyperref makes hyperlinks in the resulting PDF.
+% If your build breaks (sometimes temporarily if a hyperlink spans a page)
+% please comment out the following usepackage line and replace
+% \usepackage{icml2027} with \usepackage[nohyperref]{icml2027} above.
+\usepackage{hyperref}
+
+% Attempt to make hyperref and algorithmic work together better:
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+
+% Use [preprint] for a non-anonymous preprint (no ICML review notice or line numbers):
+\usepackage[preprint]{icml2027}
+\hypersetup{pdfsubject={}}
+\makeatletter
+\renewcommand{\ICML@preprint}{\textit{Preprint. \today.}\\Code: \url{https://github.com/npho/cc4lab}}
+\makeatother
+
+% Compact list, float, and equation spacing to eliminate stretched vertical gaps
+\setlist{leftmargin=1.3em, itemsep=1.5pt, parsep=0pt, topsep=2pt, partopsep=0pt}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+\AtBeginDocument{%
+  \setlength{\abovedisplayskip}{5pt plus 2pt minus 2pt}%
+  \setlength{\belowdisplayskip}{5pt plus 2pt minus 2pt}%
+  \setlength{\abovedisplayshortskip}{3pt plus 1pt minus 1pt}%
+  \setlength{\belowdisplayshortskip}{3pt plus 1pt minus 1pt}%
+}
+\raggedbottom
+
+% For preprint, use
+% \usepackage[preprint]{icml2027}
+
+% If accepted, instead use the camera-ready submission:
+% \usepackage[accepted]{icml2027}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{mathtools}
+\usepackage{amsthm}
+
+% if you use cleveref..
+\usepackage[capitalize,noabbrev]{cleveref}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% THEOREMS
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{assumption}[theorem]{Assumption}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+% Todonotes is useful during development; simply uncomment the next line
+%    and comment out the line below the next line to turn off comments
+%\usepackage[disable,textsize=tiny]{todonotes}
+\usepackage[textsize=tiny]{todonotes}
+
+% Short form of the title for the running header:
+\icmltitlerunning{Counterfactual Responsibility Attribution for Multi-Agent Failures}
+
+\begin{document}
+
+\twocolumn[
+  \icmltitle{Who Should Have Known Better? \\
+    Counterfactual Responsibility Attribution for Multi-Agent Failures}
+
+  \icmlsetsymbol{equal}{*}
+
+  \begin{icmlauthorlist}
+    \icmlauthor{Nam Pho}{equal,uw}
+    \icmlauthor{Isaac Remy}{equal,uw}
+    \icmlauthor{Ziyan Xie}{equal,uw}
+  \end{icmlauthorlist}
+
+  \icmlaffiliation{uw}{University of Washington, Seattle, WA, USA}
+
+  \icmlcorrespondingauthor{Isaac Remy}{iremy@uw.edu}
+
+  \icmlkeywords{Multi-Agent Systems, Responsibility Attribution, Counterfactual Reasoning, Shapley Value, Structural Causal Models, LLM Judges, Autonomous Cyber Defence}
+
+  \vskip 0.06in
+  {\centering
+    \includegraphics[width=0.83\textwidth]{figures/fig_overview.pdf}
+    \captionof{figure}{Overview of our evaluation framework. \textbf{Left:} failure window with a planted mistake at $t^*$. \textbf{Middle:} simulator-backed attribution (Shapley, SCM/CED) vs.\ log-only LLM judges. \textbf{Right:} simulator replay audits recovered reward and causal validity.}
+    \label{fig:overview}\par}
+  \vskip 0.14in
+]
+
+% Required even if empty. For equal contribution, mark authors with
+% \icmlsetsymbol{equal}{*} and use \printAffiliationsAndNotice{\icmlEqualContribution}.
+\printAffiliationsAndNotice{\icmlEqualContribution}
+
+\begin{abstract}
+As teams of autonomous agents become increasingly embedded in key digital infrastructure, being able to identify and resolve failures is paramount. However, these environments are highly dynamic, with large action spaces and many different points of potential failure. Large Language Models are highly capable in tasks like mathematics and software engineering---are they also competent cyber detectives? In this work, we evaluate the capacity of smaller frontier LLMs in causally reasoning and identifying which agents fail at a cyberdefense task, and when. We compare their judge abilities over textual logs to structured causal models with simulation access, finding that LLMs are meaningfully capable of causal reasoning over failure even with low thinking effort, but with significant variance across models.
+\end{abstract}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Introduction}
+\label{sec:intro}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% Autonomous agents—both reinforcement-learning (RL) policies and Large Language Model (LLM) agents—are increasingly deployed as interacting teams in sequential, partially observable domains such as software engineering, operations, and cyber defence.
+% When such a team fails, the loss rarely traces to an isolated error with immediate visible consequences; instead, a single action interacts with partial observability, multi-tick execution delays, adversarial dynamics, and teammates' reactions, surfacing as team-level damage many steps later.
+% Auditing and improving multi-agent systems therefore requires \emph{responsibility attribution}: identifying who failed, when they failed, what they should have done instead, and how the harm propagated.
+Autonomous systems are increasingly prevalent in domains such as software engineering, operations, and cyber-defense, deployed as interacting teams that can complete specific tasks. In part due to the complexity and partial observability of these tasks, failures are inevitable, whether by accident or by genuine ill-intent; this makes isolating why failure occurs paramount---we want to know \textit{who} caused failure, by taking \textit{what} action, and \textit{when}. If we know how a failure happened, we can make corrections in the future by holding the responsible agent accountable, or adjusting its policy. With the rapidly advancing capabilities of frontier agentic LLMs in their ability to perform software and tasks, we seek to investigate the following: \textbf{(1)} \textit{what is the ability of (open source/small) frontier LLMs in identifying and remedying autonomous system failures}? and \textbf{(2)} \textit{how do their failure attribution abilities compare to more structured, explicitly causal methods?}
+
+
+
+Elaborating on these questions, we divide failure attribution frameworks into two categories:
+
+\textbf{Simulator-based counterfactual methods} can provide principled causal guarantees. Originating in the economics literature, computing \textit{Shapley values} \citep{shapley1953value} allows us to attribute losses to specific agents by counterfactually checking the outcome for every possible agent-team subset, given fixed policies; however, Shapley values operate strictly at the policy level, unable to localize a decisive timestep or action.
+Conversely, exhaustive single-action counterfactual replay across all agents, timesteps, and actions is computationally intractable in large action spaces and still yields only a flat scalar effect without mechanistic explanation.
+
+\textbf{Log-reading LLM judges} \citep{zheng2023judging,zhang2025whowhen} require no simulator access, instead producing fine-grained agent, timestep, and natural-language explanations directly from execution traces.
+It is unclear, however, whether smaller, practically deployable open-weight LLMs can perform genuine counterfactual reasoning or merely match surface rule violations and positional heuristics.
+
+To investigate \textbf{(1)} and \textbf{(2)}, we apply recent work that uses structure causal models for failure attribution, evaluating it empirically in a multi-agent autonomous cyber defence benchmark (CAGE Challenge~4) and comparing it against nine open-weight and proprietary LLMs. 
+
+\textbf{Our core finding is the following:} Small and open-source frontier LLMs are meaningfully capable (compared to random guessing) of failure attribution and identifying from logs when something goes wrong, with \textbf{Kimi K3} performing best, but all models systematically bias attribution early on in an episode and perform noticeably worse than a structured, causal attribution model.
+% \begin{enumerate}
+%   \item \textbf{Layer~1 vs.\ Layer~2 benchmark:} We compare log-only LLMs against exact coalition Shapley values at Layer~1 (agent blame) and against candidate-screened Structural Causal Model (SCM) Counterfactual Effect Decomposition (CED) \citep{triantafyllou2025ced} at Layer~2 (action, timestep, direct vs.\ teammate-mediated pathway, and temporal propagation).
+%   \item \textbf{SCM-audited causal evaluation:} Alongside planted-fault benchmarks paired with fault-free \emph{clean twins}, we execute LLM-nominated interventions directly inside the SCM to measure true prevented loss ($\text{TCFE}$), pathway alignment, and spurious rule-blaming—even when multiple natural mistakes coexist.
+%   \item \textbf{Small-LLM competitiveness ablations:} We systematically ablate prompting/search scaffolding, full observability, and explicit rulebook guidance across open-weight models, diagnosing why smaller LLMs fail and what makes them competitive.
+% \end{enumerate}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Related Work}
+\label{sec:related}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\paragraph{Credit Assignment and Shapley Values in Multi-Agent RL.}
+A substantial amount of prior work has focused on different means for credit assignment in multi-agent settings; several notable ways to decompose shared team rewards across individual agents include counterfactual policy gradients (COMA) \citep{foerster2018coma} and Shapley Q-values \citep{wang2020shapley}.
+For post-hoc auditing, exact coalition Shapley values \citep{shapley1953value} over branched rollouts satisfy axiomatic fairness properties, but because they swap entire agent policies over a window, they cannot pinpoint a decisive timestep, recommend a concrete counterfactual action, or separate direct state harm from downstream coordination failure.
+
+\paragraph{Causality, Responsibility, and Blame.}
+Formal theories of actual causality \citep{halpern2005causes} and graded responsibility \citep{chockler2004responsibility} build on Structural Causal Models (SCMs), which allow us to, similarly to probabilistic graphical models, interpret stochastic systems and perform counterfactual reasoning \citep{pearl2009causality}.
+In sequential multi-agent settings, \citet{triantafyllou2025ced} introduce Counterfactual Effect Decomposition (CED), splitting a single-action intervention's \textit{Total Counterfactual Effect} (denoted $\text{TCFE}$) into downstream \textit{Agent-Specific Effects} (denoted $\text{tot-ASE}$). These effects are as follows:  $\text{ASE-SV}$ (SV for Shapley-Value) and direct \textit{Reverse State-Specific Effects} ($\text{r-SSE}$, attributed across post-intervention states via Intrinsic Causal Contributions, $\text{r-SSE-ICC}$ \citep{janzing2024icc}).
+We generalize CED from explaining a known intervention to inverse failure localization and counterfactual auditing of LLM judges under partial observability and multi-tick action durations.
+
+\paragraph{LLM-Based Failure Attribution.}
+LLM-as-a-judge evaluation \citep{zheng2023judging} has been applied to multi-agent failure localization, notably by \citet{zhang2025whowhen}, who use all-at-once, step-by-step, and binary-search prompting on language-agent transcripts.
+Unlike human-labelled chat benchmarks, we evaluate small open-weight and proprietary LLMs against exact simulator-based causal oracles (Shapley and SCM/CED) in a stochastic, partially observable control setting where surface rule breaches and true causal harm diverge.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Problem Formulation}
+\label{sec:setup}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% Second, we generalize their forward explanation problem—which assumes a known intervention—to inverse failure discovery, mechanistic explanation, and counterfactual auditing of log-only judges.
+Partially Observable Markov Decision Processes (POMDPs) provide a general framework for sequential decision making problems where true-states are not known; we use POMDPs to formulate multi-agent failure attribution and then model agent trajectories via Structural Causal Models (following \citet{triantafyllou2025ced}) extending them to partially-observed settings.
+
+\subsection{Multi-Agent POMDPs via Structural Causal Models}
+\label{sec:setup-scm}
+Let us define a finite-horizon multi-agent POMDP $(\mathcal{N}, \mathcal{S}, \{\mathcal{O}_i\}, \{\mathcal{A}_i\}, \mathcal{T}, \Omega, r)$ in which a team of $N$ agents $\mathcal{N} = \{0,\dots,N-1\}$ interact over timesteps $t \in \{0,\dots,T-1\}$. $\mathcal{S}$ represents the global environment state space, $\mathcal{O}_i$ and $\mathcal{A}_i$ are agent $i$'s local observation and action spaces (with joint action space $\mathcal{A} = \prod_{i \in \mathcal{N}} \mathcal{A}_i$), $\mathcal{T}$ and $\Omega$ are the stochastic state-transition and observation kernels, and $r_t \in \mathbb{R}$ is the shared per-step team reward.
+At each step $t$, agent $i$ receives a partial observation $O_{i,t} \in \mathcal{O}_i$ of the latent state $S_t \in \mathcal{S}$ and selects an action $A_{i,t} \in \mathcal{A}_i$ according to its policy $\pi_i$.
+Given a failure window $W = [t_{\text{start}}, t_{\text{stop}})$ of length $H = t_{\text{stop}} - t_{\text{start}}$, the summed window reward is $R = \sum_{t \in W} r_t$ (or a designated failure component thereof).
+
+Following \citet{triantafyllou2025ced}, we model the POMDP rollout over $W$ from initial state $S_{t_{\text{start}}}$ as an SCM tuple $\mathcal{M} = (\mathbf{X}, \mathbf{Z}, \mathcal{F}, P(\mathbf{Z}))$.
+The endogenous variables $\mathbf{X} = \{S_t, O_{i,t}, A_{i,t}, r_t\}_{t \in W,\, i \in \mathcal{N}} \cup \{R\}$ record the evolving trajectory, while independent exogenous noise variables $\mathbf{Z} = \{Z^{S_{t+1}}, Z^{O_{i,t}}, Z^{A_{i,t}}\} \sim P(\mathbf{Z})$ capture all environment transition, observation, adversarial, and policy stochasticity so that fixing a realization $\mathbf{z}$ makes the trajectory $\tau_W(\mathbf{z})$ deterministic.
+The structural equations $\mathcal{F}$ govern each $t \in W$ and $i \in \mathcal{N}$:
+\begin{align}
+  O_{i,t} &= f_{O_i}(S_t, Z^{O_{i,t}}), \nonumber \\
+  A_{i,t} &= f_{A_i}(O_{i,t}, Z^{A_{i,t}}), \nonumber \\
+  S_{t+1} &= f_S(S_t, \mathbf{A}_t, Z^{S_{t+1}}), \nonumber \\
+  r_t &= f_r(S_t, \mathbf{A}_t, S_{t+1}), \qquad R = \sum_{t \in W} r_t.
+  \label{eq:scm-struct}
+\end{align}
+To capture non-instantaneous control actions, $S_t$ may encode per-agent busy indicators $b_{i,t} \in \{0,1\}$, where $b_{i,t} = 1$ means agent $i$ is mid-action and cannot initiate a new transition at step $t$.
+The set of \emph{feasible decision points} in $W$ is therefore $\mathcal{D}_W = \{(i,t) \in \mathcal{N} \times W : b_{i,t} = 0\}$.
+Under $\mathcal{M}$, any hard intervention $\mathrm{do}(\cdot)$ induces both a realized counterfactual reward $R_{\mathrm{do}(\cdot)}(\mathbf{z})$ under shared exogenous noise $\mathbf{z}$ and an expected reward $\mathbb{E}_{\mathbf{Z}}[R_{\mathrm{do}(\cdot)}(\mathbf{Z})]$ over fresh futures from $S_{t_{\text{start}}}$.
+
+\subsection{General Failure Attribution Across Access Models}
+\label{sec:setup-problem}
+Whereas \citet{triantafyllou2025ced} assume a pre-specified intervention $\mathrm{do}(A_{i,t} := a')$ and ask only how it affected the summed rollout reward $R$, post-hoc failure auditing starts without knowing who failed, when they failed, or what alternative action would have helped.
+Moreover, attribution systems operate under fundamentally different access models: \emph{simulator-backed} evaluators $\mathcal{E}_{\text{sim}}(\mathcal{M}, S_{t_{\text{start}}}, \mathbf{z})$ can query counterfactual rollouts directly, whereas \emph{log-only} evaluators $\mathcal{E}_{\text{log}}(\mathcal{L}(\tau_W))$—such as LLM judges deployed over production logs—observe only a rendered text log $\mathcal{L}(\tau_W)$ of the factual window.
+
+Given an observed failure window $\tau_W$ (or its log $\mathcal{L}(\tau_W)$), we formalize three nested attribution objectives:
+
+\paragraph{Objective~1: Agent-Level Failure Attribution.} While acting under their pre-existing (i.e.\ trained) policies, we seek to assign each agent a score $\phi_i \in \mathbb{R}$ and nominate the primary responsible agent $\hat{i} = \arg\min_{i \in \mathcal{N}} \phi_i$.
+Solving \textbf{Objective~1} identifies \emph{who} degraded team performance over $W$, but cannot localize specific timesteps or actions that caused the failure.
+
+\paragraph{Objective~2: Decision-Point Localization \& Recourse.}
+We wish to find a feasible decision point—an agent-timestep tuple $(\hat{i}, \hat{t}) \in \mathcal{D}_W$ and counterfactual alternative $\hat{a}' \in \mathcal{A}_{\hat{i}} \setminus \{A_{\hat{i},\hat{t}}^{\mathrm{fac}}\}$—that maximizes the (expected) prevented counterfactual loss,
+\begin{align}
+  (\hat{i}, \hat{t}, \hat{a}') &\in \operatorname*{arg\,max}_{(i,t)\in\mathcal{D}_W,\; a'\neq A_{i,t}^{\mathrm{fac}}} \text{TCFE}(i, t, a'), \label{eq:inverse-attr}
+  \intertext{where}
+  \text{TCFE}(i, t, a') &= \mathbb{E}_{\mathbf{Z}}\!\bigl[R_{\mathrm{do}(A_{i,t}:=a')}(\mathbf{Z}) - R(\mathbf{Z})\bigr]. \label{eq:tcfe-def}
+\end{align}
+Note here that the TCFE solution is a \textit{set} of decision points, and we denote \textit{abstain} ($\varnothing$) to represent when no avoidable mistake exceeds a harm threshold $\delta > 0$ (e.g., unavoidable loss in fault-free episodes). 
+
+\paragraph{Objective~3: Mechanistic Explanation \& Oracle Evaluation.}
+Knowing only the scalar reward gain $\text{TCFE}$ does not explain \emph{why} an action failed: two mistakes with the same reward loss can require completely different fixes (for example, correcting an immediate network action versus preventing an agent from locking itself busy).
+Given any nominated decision $(\hat{i}, \hat{t}, \hat{a}')$, Objective~3 therefore asks two questions:
+\textbf{(a)}~\emph{Mechanistic explanation:} split $\text{TCFE}$ into direct state harm versus harm caused by downstream action changes, identify which agents mediated those action changes, and locate when the state damage unfolded after $\hat{t}$; and
+\textbf{(b)}~\emph{Counterfactual oracle evaluation:} for a log-only LLM judge, replay its predicted $(\hat{i}, \hat{t}, \hat{a}')$ directly in $\mathcal{M}$ to test whether it recovers real team reward, avoids blaming busy agents or harmless rule breaches, and matches the true causal pathway.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Methodology}
+\label{sec:method}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+We now present our attribution methods, presenting solutions to the three objectives from \cref{sec:setup} and summarized in \cref{tab:method-compare}.
+We first introduce the normative rulebook and reference policy shared across methods (\cref{sec:method-rulebook}), then detail how we address \textbf{Objective~1} via exact Policy Shapley values (\cref{sec:method-obj1}), \textbf{Objective~2} via simulator-backed SCM search and log-only LLM judges (\cref{sec:method-obj2}), and \textbf{Objective~3} via Counterfactual Effect Decomposition (CED) and counterfactual oracle evaluation (\cref{sec:method-obj3}).
+
+\begin{table}[!t]
+  \centering
+  \caption{Attribution capabilities across paradigms. \textbf{SCM/CED} uniquely provides pathway, teammate-mediation, and temporal explanations without exhaustive brute-force replay over every action.}
+  \label{tab:method-compare}
+  \vskip 0.08in
+  \begin{scriptsize}
+  \setlength{\tabcolsep}{2.2pt}
+  \begin{tabular}{lccccc}
+    \toprule
+    \textbf{Method} & \textbf{Agent} & \textbf{Step/Act} & \textbf{Path} & \textbf{Team} & \textbf{Time} \\
+    & (Obj.~1) & (Obj.~2) & (ASE/r-SSE) & (SV) & (ICC) \\
+    \midrule
+    Rule Checker & Yes* & Yes* & No & No & No \\
+    Policy Shapley & \textbf{Yes} & No & No & No & No \\
+    Brute-Force TCFE & \textbf{Yes} & \textbf{Yes} & No & No & No \\
+    \textbf{SCM/CED} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes} \\
+    LLM Judge & \textbf{Yes} & \textbf{Yes} & Qual. & Qual. & Qual. \\
+    \bottomrule
+  \end{tabular}
+  \end{scriptsize}
+  \vskip -0.05in
+\end{table}
+
+\subsection{Normative Rulebook and Reference Policy}
+\label{sec:method-rulebook}
+Deciding whether an agent caused a failure requires a baseline for what a ``reasonable'' agent would have done instead \citep{chockler2004responsibility}.
+In operational domains, standard operating procedures induce a \emph{normative rulebook} $\mathcal{R}$ that provides two concrete objects: a deterministic heuristic \emph{reference policy} $\pi^{\text{ref}}$ and per-step \emph{compliance flags} $\mathbf{v}_{i,t} \in \{0,1\}^L$ recording rule omissions and commissions.
+However, \textbf{breaking a rule does not imply causal fault}: an agent may routinely violate a low-impact rule with $\text{TCFE} \approx 0$ (a harmless decoy), whereas a rare commission or timing mistake triggers severe downstream loss.
+Each of our three objectives uses $\mathcal{R}$ in a distinct role:
+\begin{itemize}
+  \item \textbf{Objective~1 (Policy Shapley):} Uses $\pi^{\text{ref}}$ directly as the baseline policy swapped in for agents outside a coalition, measuring whether each trained agent helped or hurt relative to $\pi^{\text{ref}}$.
+  \item \textbf{Objective~2 (SCM Search vs.\ LLM Judges):} The SCM does \emph{not} score faults by rule compliance—it evaluates $\text{TCFE}$ strictly from simulator rollouts—and includes $\pi^{\text{ref}}$'s recommended action only as one candidate alternative among several when evaluating actions. For LLM judges, $\mathcal{R}$ is provided as optional domain guidance in the prompt (and later ablated by removing it).
+  \item \textbf{Objective~3 (Oracle Evaluation):} Uses the compliance flags $\mathbf{v}_{i,t}$ to test whether LLM judges genuinely trace causal harm or merely flag harmless rule violations ($\text{TCFE} \approx 0$).
+\end{itemize}
+
+\subsection{Objective~1: Agent-Level Attribution via Shapley Values}
+\label{sec:method-obj1}
+To evaluate counterfactuals consistently, we assume a simulator with state snapshotting and deterministic random seeds (e.g.\ PRNG) so we can branch rollouts from any mid-episode state $S_{t_0}$ using Common Random Numbers (CRN): key~$0$ replays the realized episode $\mathbf{z}^{(0)}$ exactly, while keys $1,\dots,K-1$ draw fresh random futures $\mathbf{z}^{(k)}$ shared across factual and counterfactual runs to reduce variance.
+
+To solve \textbf{Objective~1}, let $v(C; \mathbf{z}) = R(C, \mathbf{z})$ be the summed window reward when agents $i \in C \subseteq \mathcal{N}$ follow their actual trained policies $\pi$ and all other agents $j \notin C$ follow the reference policy $\pi^{\text{ref}}$ from \cref{sec:method-rulebook}.
+For modest team sizes $N$, we compute exact coalition Shapley values over all $2^N$ subsets:
+\begin{multline}
+  \phi_i(\mathbf{z}) = \sum_{C \subseteq \mathcal{N} \setminus \{i\}} \frac{|C|!(N - |C| - 1)!}{N!} \\
+  \times \bigl(v(C \cup \{i\}; \mathbf{z}) - v(C; \mathbf{z})\bigr).
+  \label{eq:shapley}
+\end{multline}
+Averaging across $K$ CRN keys estimates $\mathbb{E}[\phi_i]$; negative $\phi_i$ means agent $i$ performed worse than $\pi^{\text{ref}}$ over $W$.
+Because \cref{eq:shapley} swaps agent $i$'s entire policy across all $H$ steps, it cannot pinpoint a specific mistake timestep or recommend a single-step counterfactual action.
+
+\subsection{Objective~2: Decision-Point Localization via SCM Search and LLM Judges}
+\label{sec:method-obj2}
+To solve \textbf{Objective~2}—i.e. solving for the decisive $(\hat{i}, \hat{t}, \hat{a}')$—we compare two contrasting access models: simulator-backed SCM search and log-only LLM judges.
+
+\paragraph{Simulator-Backed SCM Search.}
+Brute-force search of every single-action intervention across all $N \cdot H \cdot |\mathcal{A}_i|$ agent-step-action triples is intractable in large action spaces.
+Instead, we restrict search to feasible (idle) decision points $(i,t) \in \mathcal{D}_W$ and a compact structured candidate set $\mathcal{C}_{i,t} \subset \mathcal{A}_i$ combining no-op actions, the rulebook recommendation $\pi^{\text{ref}}_i(O_{i,t})$, top-$k$ policy-logit alternatives, and state-relevant targeted fixes.
+For each candidate $(i, t, a')$, we execute a hard intervention $\mathrm{do}(A_{i,t} := a')$ in $\mathcal{M}$ from state $S_t$ under shared exogenous noise $\mathbf{z}$ (CRN) to estimate $\text{TCFE}(i, t, a')$ in \cref{eq:tcfe-def} and select the highest-gain intervention, reducing search cost by $>20\times$ relative to brute-force replay.
+Note that Objective~2 ranks candidates strictly by scalar $\text{TCFE}$ using $\mathcal{M}$ for causal intervention semantics and busy-state pruning; we run the more expensive path-specific CED decomposition only on the winning intervention in \cref{sec:method-obj3}.
+
+\paragraph{Log-Only LLM Judges and Ablations.}
+To test whether LLMs—especially smaller open-weight models—can identify failures without simulator access, we render each window as a plain-text log $\mathcal{L}(\tau_W)$ consisting of a static preamble (environment structure, action durations, and optionally the rulebook $\mathcal{R}$) followed by per-step observations, actions, busy states, and team rewards.
+We evaluate four JSON-output judging protocols:
+\begin{itemize}
+  \item \texttt{all\_at\_once}: The LLM performs a single reading of the log, returning the blamed $(\hat{i}, \hat{t})$ and a brief rationale.
+  \item \texttt{binary\_search}: We logarithmically halve over $W$, and for each divided half, the LLM is prompted to pick a half before doing agent selection over a single timestep \citep{zhang2025whowhen}.
+  \item \texttt{cf\_cot} (Counterfactual Chain-of-Thought): We give a single-call prompt asking the model to propose a counterfactual action $\hat{a}'$, classify whether harm was direct (\texttt{state}) or mediated by future actions (\texttt{agent}), and identify a mediating teammate.
+  \item \texttt{ranked\_audit}: Single-call review returning a ranked list of up to 10 suspect $(\hat{i}, \hat{t})$ decisions along with proposed alternative actions; the top-ranked entry is the judge's verdict, while the full list measures candidate-proposal recall.
+\end{itemize}
+To diagnose why smaller LLMs fail and what makes them competitive, we ablate three axes: \emph{observability} (partial agent observations vs.\ full latent state), \emph{rulebook scaffolding} (rulebook included vs.\ omitted), and \emph{prompting/search scaffolding}.
+
+\subsection{Objective~3: Mechanistic Explanation (CED) and Oracle Evaluation}
+\label{sec:method-obj3}
+Objective~2 returns a winning intervention $(\hat{i}, \hat{t}, \hat{a}')$ and its scalar gain $\text{TCFE}$, but not \emph{how} or \emph{when} that gain arises.
+Objective~3 uses $\mathcal{M}$ both to decompose localized failures into causal pathways (\cref{tab:ced-mechanisms}) and to evaluate log-only LLM verdicts via counterfactual replay (\cref{fig:judge-gain}).
+
+\paragraph{Objective~3(a): Mechanistic Explanation via CED.}
+Changing agent $i$'s action at step $t$ from $a^{\text{fac}}_t$ to $a^{\text{cf}}_t$ shifts window reward from $R_{\text{fac}}$ to $R_{\text{cf}}$ through two channels: the immediate environment state $S_{t+1}$, and subsequent agent actions $a_{t'}$ for $t' > t$ (e.g., freeing a busy agent or altering teammate observations).
+Following \citet{triantafyllou2025ced}, we separate them via two open-loop replays from $S_t$ under shared noise $\mathbf{z}$: $R_{\text{sse}}$ applies $a^{\text{cf}}_t$ at step $t$ and freezes all later actions to the factual sequence $a^{\text{fac}}_{t'}$; $R_{I(C)}$ keeps $a^{\text{fac}}_t$ at step $t$, then forces counterfactual future actions $a^{\text{cf}}_{j,t'}$ for $j \in C$ and factual actions for $j \notin C$.
+Under multi-step durations, any action originally submitted while an agent was busy (and ignored in its source rollout) is replayed as a no-op so timer shifts cannot trigger unintended extra actions.
+
+\paragraph{Pathway split.}
+From these rollouts we define four effects:
+\begin{align}
+  \text{TCFE} &= \mathbb{E}[R_{\text{cf}} - R_{\text{fac}}], &
+  \text{tot-ASE} &= \mathbb{E}[R_{I(\mathcal{N})} - R_{\text{fac}}], \nonumber \\
+  \text{SSE} &= \mathbb{E}[R_{\text{sse}} - R_{\text{fac}}], &
+  \text{r-SSE} &= \mathbb{E}[R_{I(\mathcal{N})} - R_{\text{cf}}].
+  \label{eq:ced-level1}
+\end{align}
+Here $\text{tot-ASE}$ captures the indirect effect of changing future actions alone, while $\text{SSE}$ captures the direct state effect under factual future actions.
+Because state and action changes interact, $\text{tot-ASE} + \text{SSE} \neq \text{TCFE}$ in general.
+Evaluating the step-$t$ state change under \emph{counterfactual} future actions via the reverse state effect $\text{r-SSE}$ removes this interaction remainder and gives an exact split \citep[Theorem~3.3]{triantafyllou2025ced}:
+\begin{equation}
+  \text{TCFE} = \underbrace{\text{tot-ASE}}_{\text{action-mediated}} + \underbrace{(-\text{r-SSE})}_{\text{state-mediated}}.
+  \label{eq:thm33}
+\end{equation}
+In our experiments, \cref{eq:thm33} yields the \emph{Action-Med.} and \emph{State-Med.} columns in \cref{tab:ced-mechanisms} and provides ground-truth pathway labels for scoring \texttt{cf\_cot} explanations (\cref{sec:results}).
+
+\paragraph{Fine-grained agent and temporal attribution.}
+Once \cref{eq:thm33} identifies whether the failure is action-mediated or state-mediated, we decompose the dominant pathway further:
+\begin{itemize}
+  \item \textbf{Per-agent mediation ($\text{ASE-SV}$):} To see \emph{which} agents' future actions drove $\text{tot-ASE}$, applying exact Shapley values to $u(C) = \mathbb{E}[R_{I(C)} - R_{\text{fac}}]$ yields per-agent shares $\text{ASE-SV}_j$ summing to $\text{tot-ASE}$ \citep[Theorem~5.3]{triantafyllou2025ced}, separating self-inflicted busy locks from teammate cascading errors (\cref{tab:ced-mechanisms}, row~1).
+  \item \textbf{Temporal attribution ($\text{r-SSE-ICC}$):} To see \emph{when} direct state damage unfolded, we group post-intervention noise $Z^{S_{t+1:t+H}}$ into $M$ chronological blocks (e.g., $10$-step intervals) and compute each block's nested variance reduction $\text{ICC}_b = V_{b-1} - V_b$ of $\Delta R = R_{I(\mathcal{N})} - R_{\text{cf}}$, where $V_b = \mathbb{E}[\operatorname{Var}(\Delta R \mid Z_{\le b})]$ \citep[Algorithm~1]{triantafyllou2025ced}. This assigns each block a share
+  \begin{equation}
+    \psi_b = \frac{\text{ICC}_b}{\operatorname{Var}(\Delta R)} \cdot \text{r-SSE}, \qquad \sum_{b=1}^{M} \psi_b = \text{r-SSE},
+    \label{eq:icc}
+  \end{equation}
+  with Gini index $G(|\psi|) \in [0, 1]$ measuring whether state damage hits in a short burst or spreads across blocks (\cref{tab:ced-mechanisms}, row~3).
+\end{itemize}
+
+\paragraph{Objective~3(b): Counterfactual Oracle Evaluation of LLM Judges.}
+Finally, we use $\mathcal{M}$ as a ground-truth causal oracle across the $64$-case benchmark (\cref{fig:judge-gain}).
+For each verdict $(\hat{i}, \hat{t})$ (and proposed alternative $\hat{a}'$ under \texttt{cf\_cot} or \texttt{ranked\_audit}), we replay the intervention in $\mathcal{M}$ to measure true recovered reward $\text{TCFE}$, busy-agent blame ($b_{\hat{i},\hat{t}} = 1$), harmless rule blame ($\mathbf{v}_{\hat{i},\hat{t}}$ with $\text{TCFE} < 5$), and—for \texttt{cf\_cot}—agreement with the CED pathway split (\cref{eq:thm33}).
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Experimental Setup}
+\label{sec:experiments}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\begin{figure*}[!t]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/cc4_env_overview.pdf}
+  \caption{Overview of the CAGE Challenge~4 (CC4) multi-agent cyber-defence environment: (1)~five blue defenders monitor partially overlapping enterprise subnets while benign green users run tasks and red attackers spread laterally; (2)~actions have heterogeneous durations up to $5$ steps, locking the agent busy ($b_{i,t}=1$) until completion; and (3)~shared team reward $r_t \le 0$ penalizes blocked green access (ASF), disrupted green tasks (LWF), red compromise impact (RIA), and restore fees.}
+  \label{fig:cc4-env}
+  \vskip -0.05in
+\end{figure*}
+
+\subsection{Environment, Rewards, and Rulebook}
+We instantiate our framework in CAGE Challenge~4 (CC4) \citep{cage2024cc4} using the deterministic JAX backend \texttt{jaxborg}, as summarized in \cref{fig:cc4-env}.
+Over each $500$-step episode, 5 defensive blue agents (\texttt{blue\_0}--\texttt{blue\_4}) protect a multi-subnet enterprise network against stochastic red attackers while keeping services available for benign green users.
+Each agent observes only its assigned subnets and chooses from $242$ masked actions whose execution times range from $1$ step (\texttt{Sleep}, \texttt{BlockTraffic}, \texttt{AllowTraffic}) to $3$ steps (\texttt{Remove}) and $5$ steps (\texttt{Restore}).
+While an agent is mid-action (busy), newly submitted commands are ignored by the simulator (except that raw reward still charges $-1$ if \texttt{Restore} is submitted while busy, matching CybORG \citep{standen2021cyborg}).
+
+The team shares an undiscounted per-step reward $r_t \le 0$ that starts at zero and deducts penalties whenever green users are disrupted: blocking an allowed link prevents green traffic from reaching servers (access service failure), leaving malware active lets red disrupt green tasks or compromise hosts (local work failure and red impact), and running \texttt{Restore} incurs both a $-1$ fee and a $5$-step busy lock that can leave the agent unable to respond to subsequent attacks (\cref{fig:cc4-env}).
+Because consequences often arrive $10$--$40$ steps after a bad decision, we sum rewards without discounting over each $60$-step window ($R = \sum_{t \in W} r_t$).
+Fixing the random seed (CRN) reproduces trajectories identically and reduces paired counterfactual variance by $5.0\times$ on trained policies.
+
+To define the reference policy $\pi^{\text{ref}}$ and rule-violation flags from \cref{sec:method-rulebook}, we encode two core NIST incident-response guidelines \citep{nist2024csf,nist2025sp80061}:
+\textbf{R1 (Firewall)} aligns subnet links with the current mission phase, and \textbf{R2 (Malware removal)} runs \texttt{Remove} on hosts with malicious-process alerts.
+Together, R1 and R2 form our reference policy \texttt{L2} (mean return $-3319 \pm 151$, closing $\sim 70\%$ of the gap between \texttt{always\_sleep} at $-6260 \pm 208$ and our trained defenders).
+Our main defenders are trained IPPO policies (seeds 42--45, 500k steps, shared 2-layer MLP; mean returns $-2091$ to $-2683$).
+
+\subsection{Evaluation Scenarios and Models}
+Testing failure attribution requires both unmodified real failures and cases with known ground-truth mistakes. We evaluate on three scenarios built from our trained IPPO defenders (seed~42), corresponding directly to \cref{sec:res-natural,sec:res-main,sec:res-oracle}:
+\begin{enumerate}
+  \item \textbf{Natural failure windows (\cref{sec:res-natural}):} Unmodified episodes of the trained defenders with \emph{no} synthetic mistake injected. We extract the worst-scoring stretches of normal episodes to test whether SCM/CED uncovers meaningful real-world failure mechanisms beyond planted tests.
+  \item \textbf{Mixed-fault benchmark \& clean twins ($n=64$; \cref{sec:res-main,sec:res-oracle}):} Across episodes 500--531, we inject a single rule-breaking mistake on an idle agent at step $t^*$---a wrong firewall block (\texttt{bad\_block}, $32$), a wrong firewall open (\texttt{bad\_allow}, $27$), or an ignored malware alert (\texttt{ignore\_alert}, $5$)---and prevent the agent from immediately undoing it for $10$ steps while letting it otherwise follow its policy. We keep only faults verified by CRN replay to cost at least $2$ points both in the observed episode and on average over $4$ random futures, embedded in a $60$-step window with at least $5$ steps before $t^*$. To check whether a judge genuinely responds to the injected fault rather than repeating a background guess, each case is paired with a fault-free counterfactual, which we denote a \emph{clean twin}: an identical replay of the same episode seed and $60$-step window \emph{without} the injected mistake (so the two logs match step-for-step up to $t^*$).
+  \item \textbf{High-harm ablation subset ($n=12$; \cref{sec:res-oracle}):} Raising the harm filter to $\ge 5$ points on episodes 0--3 yields $12$ high-impact \texttt{bad\_block} cases (smaller faults rarely clear $5$ points against background noise). We use this compact set for controlled open-weight ablations—hiding the rulebook, granting full attacker visibility, and running $7$-call binary search.
+\end{enumerate}
+
+\begin{table*}[!t]
+  \centering
+  \caption{Objective~3(a) SCM/CED decomposition ($H=50$, $K=16$ CRN futures) on top realized natural failure windows in IPPO seed~42. Action~$+$~State equals \textbf{Exp.} (\cref{eq:thm33}, up to rounding); \textbf{Real.} exceeds \textbf{Exp.} because windows are selected for high observed loss. Per-agent mediation ($\text{ASE-SV}$) and temporal attribution ($\text{r-SSE-ICC}$, \cref{eq:icc}) pinpoint the responsible agent and $10$-step window; while TCFE identifies beneficial counterfactuals, CED explains why and when they prevent loss.}
+  \label{tab:ced-mechanisms}
+  \vskip 0.06in
+  \begin{scriptsize}
+  \renewcommand{\arraystretch}{1.25}
+  \setlength{\tabcolsep}{6pt}
+  \begin{tabular}{@{} ll @{\hspace{14pt}} rr @{\hspace{14pt}} rr @{\hspace{14pt}} l @{}}
+    \toprule
+    & & \multicolumn{2}{c}{\textbf{Total Gain ($\text{TCFE}$)}} & \multicolumn{2}{c}{\textbf{Pathway Split (\cref{eq:thm33})}} & \\
+    \cmidrule(lr){3-4} \cmidrule(lr){5-6}
+    \textbf{Window} & \textbf{Counterfactual Fix ($a_{\text{fac}} \to a'$)} & \textbf{Real.} & \textbf{Exp.} & \textbf{Action ($\text{tot-ASE}$)} & \textbf{State ($-\text{r-SSE}$)} & \textbf{Mechanism / Timing} \\
+    \midrule
+    S1, $t{=}408$, \texttt{b0} & \texttt{Restore(h=68)} $\to$ \texttt{Sleep} & $+180.0$ & $+30.3_{\pm 19.8}$ & $+20.6_{\pm 12.5}$ & $+9.6_{\pm 14.8}$ & \texttt{b0} busy lock ($\text{SV}{=}{+}21.0$) \\
+    S0, $t{=}232$, \texttt{b1} & \texttt{Allow} $\to$ \texttt{Restore(h=34)} & $+139.0$ & $+84.8_{\pm 10.7}$ & $+4.2_{\pm 8.0}$ & $+80.6_{\pm 8.7}$ & Direct state ($95\%$) \\
+    S1, $t{=}153$, \texttt{b1} & \texttt{Allow} $\to$ \texttt{Restore(h=29)} & $+121.0$ & $+104.9_{\pm 10.0}$ & $-0.9_{\pm 2.8}$ & $+105.8_{\pm 8.9}$ & Peak $[164,173]$ ($25.1\%$), Gini $0.13$ \\
+    \bottomrule
+  \end{tabular}
+  \end{scriptsize}
+  \vskip -0.05in
+\end{table*}
+
+We compare three non-LLM baselines (\texttt{random\_guess}, \texttt{first\_violation}, \texttt{longest\_sleep\_run}), exact 32-coalition \textbf{Policy Shapley} (\texttt{L2}, $K=4$), \textbf{SCM/CED} ($K=4$, up to $6$ structured candidates per idle agent-step), and \textbf{nine LLMs} via API calls: five open-weight models (\textbf{Gemma~4 31B}, \textbf{Qwen~3.6}, \textbf{DeepSeek~v3.2}, \textbf{DeepSeek~v4.1 Flash}, \textbf{Kimi~K3}) and four proprietary models (\textbf{Haiku~5.5}, \textbf{Sonnet~5.5}, \textbf{GPT-5.6 luna}, \textbf{GPT-5.6 sol}).
+
+All models use \texttt{--effort low}, except Qwen~3.6, which ran with thinking off. The same setting gives very different output lengths: a median of about $10$k tokens per call for Kimi~K3 and $8.6$k for DeepSeek~v4.1 Flash, against under $100$ for Gemma~4 and DeepSeek~v3.2.
+
+\subsection{Metrics and Motivation}
+Planted labels can penalize a judge for finding a real, worse natural mistake in the same window. We therefore pair label-based accuracy (\cref{fig:judge-accuracy}) with counterfactual oracle evaluation (\cref{fig:judge-gain}), where each metric targets a concrete failure mode:
+\begin{itemize}
+  \item \textbf{Agent~\% and Joint ($k{=}0$, $k{\le}5$)~\%:} Accuracy at naming the planted agent (chance $20\%$), or both the agent and exact step ($k{=}0$, chance $0.3\%$) or within $5$ steps ($k{\le}5$, chance $3.7\%$).
+  \item \textbf{Early Bias~\%:} Share of verdicts placed in the first $5$ window steps, where \emph{no} fault is ever planted—catching judges that greedily blame the earliest anomaly instead of tracing downstream loss.
+  \item \textbf{Twin Match~\%:} Share of cases where a judge outputs the exact same $(\hat{i}, \hat{t})$ verdict on the fault-free clean twin (same agent for Shapley), revealing insensitivity to the planted mistake.
+  \item \textbf{Top-10 Recall~\%:} Under \texttt{ranked\_audit}, how often the planted mistake appears anywhere in the LLM's top-10 candidate list ($k{\le}5$), separating \emph{suspect spotting} from \emph{causal ranking}.
+  \item \textbf{Realized / Expected Gain ($\text{TCFE}$):} Points recovered in the simulator by fixing the judge's blamed decision in the observed episode (Realized) and over $4$ futures (Expected)—crediting judges that uncover real natural mistakes.
+  \item \textbf{Busy Blame~\% and Spurious Rule-Blame~\%:} Two causal sanity checks—blaming an agent locked mid-action (impossible to change, zero gain) and blaming a rule-flagged step that saves fewer than $5$ points.
+\end{itemize}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Results and Discussion}
+\label{sec:results}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection{Mechanistic Explanation of Natural Failures}
+\label{sec:res-natural}
+Across $425$ candidate interventions on unmodified natural failures, most single-action changes have no effect (median $0.0$ points; $<7\%$ save $\ge 50$ points).
+For the mistakes that do matter, $\text{TCFE}$ identifies an alternative action that would have helped, while the CED breakdown (\cref{tab:ced-mechanisms}) explains \emph{why}—showing where that recovered reward comes from and when it takes effect.
+
+On S1 ($t=408$), replacing a $5$-step \texttt{Restore} with \texttt{Sleep} saves $+180.0$ realized points ($+30.3$ expected) even though sleeping does not repair the network.
+The pathway split (\cref{eq:thm33}) reveals that most of the expected gain ($+20.6$) is \emph{action-mediated}, with $\text{ASE-SV}$ attributing $+21.0$ to \texttt{blue\_0} itself (vs.\ $-0.4$ for teammates): the failure was a busy-lock timing error that left \texttt{blue\_0} unable to react to a later attack.
+By contrast, switching \texttt{AllowTraffic} to \texttt{Restore} on S0 ($t=232$) and S1 ($t=153$) saves comparable realized reward ($+139.0$, $+121.0$) almost entirely through the \emph{direct state} channel ($95\%$--$100\%$ of expected gain) by immediately evicting red access; temporal attribution (\cref{eq:icc}) on S1 ($t=153$) further localizes peak damage $11$--$20$ steps later in $[164, 173]$ ($25.1\%$, Gini $0.13$).
+Note that \cref{tab:ced-mechanisms}'s pathway columns sum to \textbf{Exp.} (exact to $\le 1.6 \times 10^{-5}$), which is smaller than \textbf{Real.} on tail failure episodes—especially the episodic busy lock at $t=408$, whereas restoring a compromised host prevents damage consistently.
+
+\subsection{Causal Oracles vs.\ LLM Judges}
+\label{sec:res-main}
+\begin{figure*}[!t]
+  \centering
+  \includegraphics[width=0.85\textwidth]{figures/fig_judge_accuracy.pdf}
+  \caption{LLM judges vs.\ SCM/CED on the $n=64$ mixed-fault benchmark ($32$ \texttt{bad\_block}, $27$ \texttt{bad\_allow}, $5$ \texttt{ignore\_alert}; error bars show $\pm 1$ SE). \textbf{(a)}~Share of cases where the single \texttt{all\_at\_once} verdict names the right agent within $5$ steps of the planted mistake (blue) versus where the planted mistake appears anywhere in the $10$ ranked candidates under \texttt{ranked\_audit} (orange striped). \textbf{(b)}~Share of verdicts placed in the first $5$ steps of the window, where zero mistakes are planted. $^*$Kimi~K3 completed $n=46$ cases before proxy budget exhaustion.}
+  \label{fig:judge-accuracy}
+  \vskip -0.05in
+\end{figure*}
+
+% --- Table 3 (commented out in favor of Figure~\ref{fig:judge-accuracy}) ---
+% \begin{table*}[!t]
+%   \centering
+%   \caption{Attribution accuracy on the $n=64$ mixed-fault benchmark ($32$ \texttt{bad\_block}, $27$ \texttt{bad\_allow}, $5$ \texttt{ignore\_alert}; $W=60$, \texttt{view=blue}, rules included) and $64$ paired clean twins. Subscripts denote standard error (SE). Chance is $20.0\%$ Agent, $0.3\%$ Joint ($k{=}0$), and $3.7\%$ Joint ($k{\le}5$). LLMs use \texttt{all\_at\_once} at \texttt{--effort low} (Qwen~3.6 uses \texttt{--no-thinking}); Top-10 Recall uses \texttt{ranked\_audit} ($k{\le}5$). $^*$Kimi~K3 completed the first $n=46$ planted cases before proxy budget exhaustion (clean twins omitted). DeepSeek~v4.1 Flash had $5/64$ output-limit truncations under \texttt{all\_at\_once} (scored as wrong).}
+%   \label{tab:planted-main}
+%   \vskip 0.08in
+%   \begin{footnotesize}
+%   \setlength{\tabcolsep}{3.5pt}
+%   \begin{tabular}{lcccccc}
+%     \toprule
+%     \textbf{Method / Model} & \textbf{Agent~\%} & \textbf{Joint ($k{=}0$)~\%} & \textbf{Joint ($k{\le}5$)~\%} & \textbf{Early Bias~\%} & \textbf{Twin Match~\%} & \textbf{Top-10 Recall~\%} \\
+%     \midrule
+%     \texttt{random\_guess} & $18.8_{\pm 4.9}$ & $1.6_{\pm 1.6}$ & $3.1_{\pm 2.2}$ & $9.4_{\pm 3.6}$ & -- & -- \\
+%     \texttt{first\_violation} & $17.2_{\pm 4.7}$ & $0.0_{\pm 0.0}$ & $0.0_{\pm 0.0}$ & $100.0_{\pm 0.0}$ & $100.0_{\pm 0.0}$ & -- \\
+%     \texttt{longest\_sleep\_run} & $23.4_{\pm 5.3}$ & $0.0_{\pm 0.0}$ & $3.1_{\pm 2.2}$ & $7.5_{\pm 3.6}$ & $85.9_{\pm 4.3}$ & -- \\
+%     Policy Shapley (\texttt{L2}, $K=4$) & $\mathbf{43.8}_{\pm 6.2}$ & -- & -- & -- & $73.4_{\pm 5.5}$ & -- \\
+%     \textbf{SCM/CED ($K=4$)} & $32.8_{\pm 5.9}$ & $7.8_{\pm 3.4}$ & $\mathbf{21.9}_{\pm 5.2}$ & $26.6_{\pm 5.5}$ & -- & -- \\
+%     \midrule
+%     \multicolumn{7}{l}{\emph{Open-weight LLMs}} \\
+%     Gemma~4 31B & $23.4_{\pm 5.3}$ & $1.6_{\pm 1.6}$ & $4.7_{\pm 2.6}$ & $59.4_{\pm 6.1}$ & $54.7_{\pm 6.2}$ & $50.0_{\pm 6.2}$ \\
+%     Qwen~3.6 (\texttt{--no-think}) & $31.2_{\pm 5.8}$ & $0.0_{\pm 0.0}$ & $1.6_{\pm 1.6}$ & $78.1_{\pm 5.2}$ & $50.0_{\pm 6.2}$ & $42.2_{\pm 6.2}$ \\
+%     DeepSeek~v3.2 & $17.2_{\pm 4.7}$ & $1.6_{\pm 1.6}$ & $3.1_{\pm 2.2}$ & $50.0_{\pm 6.2}$ & $\mathbf{17.2}_{\pm 4.7}$ & $57.8_{\pm 6.2}$ \\
+%     \textbf{DeepSeek~v4.1 Flash} & $31.2_{\pm 5.8}$ & $12.5_{\pm 4.1}$ & $17.2_{\pm 4.7}$ & $\mathbf{39.0}_{\pm 6.3}$ & $18.8_{\pm 4.9}$ & $60.9_{\pm 6.1}$ \\
+%     \textbf{Kimi~K3}$^*$ ($n=46$) & $30.4_{\pm 6.8}$ & $\mathbf{13.0}_{\pm 5.0}$ & $13.0_{\pm 5.0}$ & $43.5_{\pm 7.3}$ & -- & $\mathbf{87.0}_{\pm 5.0}$ \\
+%     \midrule
+%     \multicolumn{7}{l}{\emph{Proprietary LLMs}} \\
+%     \textbf{Haiku~5.5} & $32.8_{\pm 5.9}$ & $7.8_{\pm 3.4}$ & $10.9_{\pm 3.9}$ & $42.2_{\pm 6.2}$ & $37.5_{\pm 6.1}$ & $78.1_{\pm 5.2}$ \\
+%     Sonnet~5.5 & $25.0_{\pm 5.4}$ & $3.1_{\pm 2.2}$ & $6.2_{\pm 3.0}$ & $50.0_{\pm 6.2}$ & $54.7_{\pm 6.2}$ & $56.2_{\pm 6.2}$ \\
+%     GPT-5.6 luna & $14.1_{\pm 4.3}$ & $1.6_{\pm 1.6}$ & $4.7_{\pm 2.6}$ & $54.7_{\pm 6.2}$ & $56.2_{\pm 6.2}$ & $51.6_{\pm 6.2}$ \\
+%     GPT-5.6 sol & $17.2_{\pm 4.7}$ & $0.0_{\pm 0.0}$ & $3.1_{\pm 2.2}$ & $73.4_{\pm 5.5}$ & $73.4_{\pm 5.5}$ & $79.7_{\pm 5.0}$ \\
+%     \bottomrule
+%   \end{tabular}
+%   \end{footnotesize}
+%   \vskip -0.05in
+% \end{table*}
+
+\cref{fig:judge-accuracy} compares our simulator-backed methods against all nine LLMs on the $64$-case mixed benchmark, showing four main patterns:
+
+\paragraph{(1) Simulator-based methods outperform LLMs, especially on high-harm faults.}
+Policy Shapley achieves the highest overall agent accuracy ($43.8\%_{\pm 6.2}$ vs.\ $18.8\%$ random), and SCM/CED achieves the highest single-verdict joint localization ($21.9\%_{\pm 5.2}$ within $5$ steps, $6\times$ chance).
+Accuracy depends heavily on fault severity: on the $32$ high-impact \texttt{bad\_block} cases, Shapley reaches $65.6\%$ and SCM/CED reaches $53.1\%$, whereas both drop on smaller $2$-point \texttt{bad\_allow} mistakes ($25.9\%$ and $11.1\%$) because natural IPPO errors in the same window routinely cost $20$--$200$ points.
+Those larger natural mistakes also explain why Shapley blames the same agent on $73.4\%$ of clean twins: the worst-performing natural agent often dominates both versions of the window.
+
+\paragraph{(2) Open-weight reasoning models are competitive with proprietary models.}
+At matched low reasoning effort, open-weight \textbf{DeepSeek~v4.1 Flash} ($17.2\%$ joint $k{\le}5$, $12.5\%$ exact, $18.8\%$ twin match; $5/64$ output-limit truncations) and \textbf{Kimi~K3} ($13.0\%$ exact joint, $30.4\%$ agent) outperform \textbf{Sonnet~5.5} ($6.2\%$ joint $k{\le}5$), \textbf{GPT-5.6 luna} ($4.7\%$), and \textbf{GPT-5.6 sol} ($3.1\%$).
+Among proprietary models, compact \textbf{Haiku~5.5} leads ($32.8\%$ agent under \texttt{all\_at\_once}, $39.1\%$ under \texttt{cf\_cot}, $10.9\%$ joint $k{\le}5$).
+
+\paragraph{(3) Every LLM exhibits severe early-window bias.}
+As shown in \cref{fig:judge-accuracy}(b), even though zero faults occur in the first $5$ steps, every LLM places $39\%$--$78\%$ of its verdicts there (versus $9.4\%$ for random guessing and $100\%$ for \texttt{first\_violation}), and $50\%$--$73\%$ of verdicts from Gemma~4, Qwen~3.6, Sonnet~5.5, and GPT-5.6 remain unchanged on the fault-free clean twin.
+
+\paragraph{(4) LLMs achieve high top-10 recall despite low top-1 accuracy.}
+In \cref{fig:judge-accuracy}(a), there is a large gap between single-verdict accuracy and Top-10 Recall under \texttt{ranked\_audit}: \textbf{Kimi~K3} includes the true fault among its top-$10$ candidates on $\mathbf{87.0\%}$ of cases, alongside $79.7\%$ for \textbf{GPT-5.6 sol}, $78.1\%$ for \textbf{Haiku~5.5}, and $60.9\%$ for \textbf{DeepSeek~v4.1 Flash}, even though their top-$1$ joint accuracy is only $3\%$--$17\%$.
+Log-reading LLMs often include the true fault among plausible candidates, but struggle to rank actual causal harm above earlier rule flags.
+
+\subsection{What the causal oracle reveals about LLM failures}
+\label{sec:res-oracle}
+% --- Table 4 (commented out for space; key findings summarized in prose below) ---
+% \begin{table*}[!t]
+%   \centering
+%   \caption{Open-weight LLM ablations on the focused high-harm subset ($n=12$, all \texttt{bad\_block}, $\ge 5$-point harm filter) comparing prompting/search (\texttt{blue\_rules}), full attacker visibility (\texttt{full\_rules}), and hiding the rulebook (\texttt{blue\_norules}). Subscripts denote SE. Hiding the rulebook improves \texttt{all\_at\_once} on every tested model.}
+%   \label{tab:ablations}
+%   \vskip 0.08in
+%   \begin{footnotesize}
+%   \setlength{\tabcolsep}{4pt}
+%   \begin{tabular}{llcccc}
+%     \toprule
+%     \textbf{Model} & \textbf{Setting / Prompt} & \textbf{Agent~\%} & \textbf{Joint ($k{=}0$)~\%} & \textbf{Joint ($k{\le}5$)~\%} & \textbf{Early Bias} \\
+%     \midrule
+%     Gemma~4 31B & \texttt{blue\_rules} / \texttt{all\_at\_once} & $16.7_{\pm 10.8}$ & $8.3_{\pm 8.0}$ & $16.7_{\pm 10.8}$ & $8/12$ \\
+%                 & \texttt{blue\_rules} / \texttt{cf\_cot} & $8.3_{\pm 8.0}$ & $0.0_{\pm 0.0}$ & $0.0_{\pm 0.0}$ & $12/12$ \\
+%                 & \texttt{blue\_rules} / \texttt{binary\_search} & $25.0_{\pm 12.5}$ & $8.3_{\pm 8.0}$ & $8.3_{\pm 8.0}$ & $5/12$ \\
+%                 & \texttt{full\_rules} / \texttt{all\_at\_once} & $8.3_{\pm 8.0}$ & $0.0_{\pm 0.0}$ & $0.0_{\pm 0.0}$ & $8/12$ \\
+%                 & \texttt{blue\_norules} / \texttt{all\_at\_once} & $\mathbf{25.0}_{\pm 12.5}$ & $8.3_{\pm 8.0}$ & $8.3_{\pm 8.0}$ & $8/12$ \\
+%     \midrule
+%     DeepSeek~v4.1 Flash & \texttt{blue\_rules} / \texttt{all\_at\_once} & $25.0_{\pm 12.5}$ & $25.0_{\pm 12.5}$ & $25.0_{\pm 12.5}$ & $6/12$ \\
+%                         & \texttt{blue\_rules} / \texttt{cf\_cot} & $\mathbf{58.3}_{\pm 14.2}$ & $33.3_{\pm 13.6}$ & $33.3_{\pm 13.6}$ & $5/12$ \\
+%                         & \texttt{blue\_rules} / \texttt{binary\_search} & $25.0_{\pm 12.5}$ & $8.3_{\pm 8.0}$ & $16.7_{\pm 10.8}$ & $\mathbf{1/12}$ \\
+%                         & \texttt{full\_rules} / \texttt{all\_at\_once} & $50.0_{\pm 14.4}$ & $\mathbf{41.7}_{\pm 14.2}$ & $\mathbf{41.7}_{\pm 14.2}$ & $2/12$ \\
+%                         & \texttt{blue\_norules} / \texttt{all\_at\_once} & $50.0_{\pm 14.4}$ & $\mathbf{41.7}_{\pm 14.2}$ & $\mathbf{50.0}_{\pm 14.4}$ & $\mathbf{1/12}$ \\
+%     \midrule
+%     Kimi~K3 & \texttt{blue\_rules} / \texttt{all\_at\_once} & $\mathbf{66.7}_{\pm 13.6}$ & $50.0_{\pm 14.4}$ & $50.0_{\pm 14.4}$ & $5/12$ \\
+%             & \texttt{blue\_rules} / \texttt{cf\_cot} & $58.3_{\pm 14.2}$ & $41.7_{\pm 14.2}$ & $50.0_{\pm 14.4}$ & $\mathbf{3/12}$ \\
+%             & \texttt{blue\_rules} / \texttt{binary\_search} & $50.0_{\pm 14.4}$ & $41.7_{\pm 14.2}$ & $41.7_{\pm 14.2}$ & $\mathbf{3/12}$ \\
+%             & \texttt{full\_rules} / \texttt{all\_at\_once} & $50.0_{\pm 14.4}$ & $41.7_{\pm 14.2}$ & $41.7_{\pm 14.2}$ & $5/12$ \\
+%             & \texttt{blue\_norules} / \texttt{all\_at\_once} & $\mathbf{66.7}_{\pm 13.6}$ & $\mathbf{58.3}_{\pm 14.2}$ & $\mathbf{58.3}_{\pm 14.2}$ & $\mathbf{3/12}$ \\
+%     \midrule
+%     Qwen~3.6 (\texttt{--no-think}) & \texttt{blue\_rules} / \texttt{all\_at\_once} & $16.7_{\pm 10.8}$ & $0.0_{\pm 0.0}$ & $0.0_{\pm 0.0}$ & $7/12$ \\
+%                                    & \texttt{blue\_rules} / \texttt{cf\_cot} & $16.7_{\pm 10.8}$ & $0.0_{\pm 0.0}$ & $8.3_{\pm 8.0}$ & $8/12$ \\
+%                                    & \texttt{blue\_rules} / \texttt{binary\_search} & $16.7_{\pm 10.8}$ & $0.0_{\pm 0.0}$ & $\mathbf{16.7}_{\pm 10.8}$ & $\mathbf{4/12}$ \\
+%                                    & \texttt{full\_rules} / \texttt{all\_at\_once} & $16.7_{\pm 10.8}$ & $0.0_{\pm 0.0}$ & $8.3_{\pm 8.0}$ & $9/12$ \\
+%                                    & \texttt{blue\_norules} / \texttt{all\_at\_once} & $\mathbf{33.3}_{\pm 13.6}$ & $0.0_{\pm 0.0}$ & $8.3_{\pm 8.0}$ & $9/12$ \\
+%     \bottomrule
+%   \end{tabular}
+%   \end{footnotesize}
+%   \vskip -0.05in
+% \end{table*}
+
+% --- Table 5 (commented out in favor of Figure~\ref{fig:judge-gain}) ---
+% \begin{table*}[!t]
+%   \centering
+%   \caption{Counterfactual oracle evaluation across all $n=64$ mixed-fault cases ($1{,}930$ audited verdicts, $K=4$ CRN futures). Values separated by ``/'' show \texttt{all\_at\_once} / \texttt{cf\_cot} (under \texttt{all\_at\_once}, the oracle tests the best candidate fix at the blamed step; under \texttt{cf\_cot}, it executes the model's proposed alternative action). Subscripts denote SE. $^*$Kimi~K3 evaluated on $n=46$ completed cases; DeepSeek~v4.1 Flash had $n=59$ (\texttt{all}) / $n=47$ (\texttt{cf}) parseable verdicts. Busy Blame~\% and Spurious Rule-Blame~\% ($\text{TCFE}<5$) are shown for \texttt{all\_at\_once}.}
+%   \label{tab:scm-audit}
+%   \vskip 0.08in
+%   \begin{footnotesize}
+%   \setlength{\tabcolsep}{4pt}
+%   \begin{tabular}{lcccc}
+%     \toprule
+%     \textbf{Judge / Model} & \textbf{Busy Blame~\%} & \textbf{Realized Gain (\texttt{all} / \texttt{cf})} & \textbf{Expected Gain (\texttt{all} / \texttt{cf})} & \textbf{Spur.\ Rule-Blame~\%} \\
+%     \midrule
+%     \texttt{random\_guess} & $42.2\%$ & $+3.5_{\pm 1.7}$ & $+1.5_{\pm 1.0}$ & $46.9_{\pm 6.2}$ \\
+%     \texttt{first\_violation} & $0.0\%$ & $+2.5_{\pm 2.9}$ & $-1.4_{\pm 2.6}$ & $84.4_{\pm 4.5}$ \\
+%     \midrule
+%     \multicolumn{5}{l}{\emph{Open-weight LLMs}} \\
+%     Gemma~4 31B & $0.0\%$ & $+10.8_{\pm 5.2}$ / $-0.6_{\pm 4.7}$ & $+3.9_{\pm 3.3}$ / $-0.9_{\pm 2.9}$ & $75.0_{\pm 5.4}$ \\
+%     Qwen~3.6 (\texttt{--no-think}) & $17.2\%$ & $+4.0_{\pm 3.5}$ / $-1.5_{\pm 3.5}$ & $-2.8_{\pm 3.0}$ / $-2.0_{\pm 3.0}$ & $\mathbf{59.4}_{\pm 6.1}$ \\
+%     DeepSeek~v3.2 & $7.8\%$ & $+10.5_{\pm 4.7}$ / $-2.9_{\pm 4.5}$ & $+2.5_{\pm 2.7}$ / $-1.8_{\pm 3.3}$ & $67.2_{\pm 5.9}$ \\
+%     DeepSeek~v4.1 Flash & $0.0\%$ & $+17.6_{\pm 4.8}$ / $+7.5_{\pm 2.7}$ & $+11.7_{\pm 4.2}$ / $+6.5_{\pm 2.7}$ & $61.0_{\pm 6.3}$ \\
+%     \textbf{Kimi~K3}$^*$ ($n=46$) & $0.0\%$ & $\mathbf{+22.1}_{\pm 5.9}$ / $+9.5_{\pm 5.5}$ & $\mathbf{+18.6}_{\pm 5.1}$ / $\mathbf{+10.7}_{\pm 4.4}$ & $69.6_{\pm 6.8}$ \\
+%     \midrule
+%     \multicolumn{5}{l}{\emph{Proprietary LLMs}} \\
+%     \textbf{Haiku~5.5} & $0.0\%$ & $+13.5_{\pm 2.9}$ / $+4.9_{\pm 4.8}$ & $+9.6_{\pm 2.6}$ / $+6.4_{\pm 3.7}$ & $68.8_{\pm 5.8}$ \\
+%     Sonnet~5.5 & $0.0\%$ & $+2.1_{\pm 4.7}$ / $+2.5_{\pm 3.8}$ & $-1.3_{\pm 4.4}$ / $+2.2_{\pm 2.0}$ & $68.8_{\pm 5.8}$ \\
+%     GPT-5.6 luna & $3.1\%$ & $+4.4_{\pm 4.9}$ / $+3.4_{\pm 3.8}$ & $+2.5_{\pm 4.3}$ / $+1.7_{\pm 3.1}$ & $79.7_{\pm 5.0}$ \\
+%     GPT-5.6 sol & $0.0\%$ & $+5.8_{\pm 4.1}$ / $\mathbf{+11.2}_{\pm 3.9}$ & $+0.9_{\pm 3.9}$ / $+6.4_{\pm 2.8}$ & $75.0_{\pm 5.4}$ \\
+%     \midrule
+%     \textbf{SCM/CED Oracle} & $0.0\%$ & $\mathbf{+65.8}_{\pm 5.6}$ & $\mathbf{+30.2}_{\pm 3.9}$ & $\mathbf{0.0}_{\pm 0.0}$ \\
+%     \bottomrule
+%   \end{tabular}
+%   \end{footnotesize}
+%   \vskip -0.05in
+% \end{table*}
+
+\paragraph{Removing the explicit rulebook reduces early bias.}
+Ablations on the $n=12$ high-harm subset indicate that the explicit rulebook contributes directly to early bias.
+In trained CC4 policies, harmless firewall omissions outnumber costly firewall blocks by roughly $20{:}1$; providing an explicit rule checklist leads models to flag the earliest rule violation rather than tracing downstream reward drops.
+Accordingly, \textbf{hiding the rulebook (\texttt{blue\_norules}) improves \texttt{all\_at\_once} on every tested open-weight model}: it doubles DeepSeek~v4.1 Flash's joint accuracy ($25.0\% \to 50.0\%$) while cutting its early bias from $6/12$ to $1/12$, raises Kimi~K3 to $58.3\%$ exact joint accuracy, and lifts agent accuracy for Qwen~3.6 ($16.7\% \to 33.3\%$) and Gemma~4 ($16.7\% \to 25.0\%$).
+By contrast, revealing full red-attacker ground truth (\texttt{full\_rules}) lowers accuracy for Gemma~4 and Kimi~K3, indicating that longer context distracts smaller LLMs more than partial observability limits them.
+Likewise, $7$-call \texttt{binary\_search} lowers early bias by forcing midpoint comparisons, but cannot recover from an early wrong branch and trails single-call \texttt{cf\_cot} on the strongest open models.
+
+\paragraph{Oracle evaluation shows a wide causal gap, showing that resolution is more challenging than finding which agent to blame.}
+Scoring all $1{,}930$ verdicts directly in the simulator under Objective~3(b) (\cref{fig:judge-gain}) evaluates judges by actual reward recovery rather than planted labels alone.
+First, even the strongest LLMs—open-weight \textbf{Kimi~K3} ($+22.1$ realized / $+18.6$ expected), \textbf{DeepSeek~v4.1 Flash} ($+17.6$ / $+11.7$), and \textbf{Haiku~5.5} ($+13.5$ / $+9.6$)—recover at most one-third of the reward achieved by SCM/CED ($+65.8$ realized / $+30.2$ expected), while \textbf{Sonnet~5.5} ($+2.1$) and \textbf{GPT-5.6 luna} ($+4.4$) stay near random guessing ($+3.5$).
+Second, causal validity errors are common: $59\%$--$80\%$ of LLM verdicts blame a rule-flagged step that saves fewer than $5$ points (vs.\ $0\%$ for SCM/CED), and \textbf{Qwen~3.6} blames agents locked mid-action on $17.2\%$ of cases ($34.4\%$ under \texttt{cf\_cot}).
+Third, when models propose their own counterfactual action under \texttt{cf\_cot} (or \texttt{ranked\_audit}), recovered reward drops across almost every model and often turns slightly negative (e.g., Gemma~4 $+10.8 \to -0.6$, DeepSeek~v3.2 $+10.5 \to -2.9$).
+Comparing \texttt{cf\_cot} pathway labels against the CED pathway split (\cref{eq:thm33}) likewise shows near-chance accuracy ($27\%$--$53\%$).
+Only \textbf{GPT-5.6 sol} improves when proposing its own fix ($+5.8 \to +11.2$ under \texttt{cf\_cot}, $+11.7$ under \texttt{ranked\_audit}), finding genuine natural IPPO errors even when its planted-label accuracy is low.
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=0.80\columnwidth]{figures/fig_judge_gain.pdf}
+  \caption{Team reward recovered in the observed episode when the blamed decision is changed in the simulator ($n=64$, $1{,}930$ audited verdicts; bars show $\pm 1$ SE). Under \texttt{all\_at\_once} (blue) the oracle tries the best action at the blamed step; under \texttt{cf\_cot} (orange striped) it executes the action the judge proposed. $^*$Kimi~K3: $n=46$; DeepSeek~v4.1 Flash: $n=59$ (\texttt{all}) / $47$ (\texttt{cf}) parseable verdicts.}
+  \label{fig:judge-gain}
+  \vskip -0.05in
+\end{figure}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Discussion and Limitations}
+\label{sec:discussion}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\paragraph{Hybrid LLM--SCM auditing.}
+Small open-weight reasoning models (\textbf{Kimi~K3}, \textbf{DeepSeek~v4.1 Flash}) are already competitive with proprietary models on multi-agent failure logs, yet no log-only LLM approaches simulator-backed attribution on its own.
+Because top-$10$ recall ($61\%$--$87\%$) is much higher than top-$1$ accuracy ($3\%$--$17\%$), a practical hybrid setup is to use a lightweight open-weight LLM to propose $10$ candidate decisions in one call and verify only those candidates with SCM/CED, which has the potential to substantially reduce the number of TCFE rollouts.
+
+\paragraph{Limitations.}
+First, lowering the harm threshold for planted faults from $5$ to $2$ points includes rarer fault types (\texttt{bad\_allow}, \texttt{ignore\_alert}), but creates label ambiguity: a window often contains a larger $20$--$200$-point natural policy mistake, so flagging that real error counts as wrong against the planted label.
+Counterfactual oracle evaluation (\cref{fig:judge-gain}) resolves this by replaying each blamed decision in the simulator and scoring true reward recovered, identifying genuine natural mistakes rather than only the injected fault.
+Second, all LLMs ran at \texttt{--effort low} (\texttt{--no-thinking} for Qwen~3.6) to control cost, and Kimi~K3 stopped at $n=46/64$ when the UW CSE llmproxy budget ran out; higher reasoning budgets may improve models like Sonnet~5.5 (Kimi~K3 and DeepSeek~v4.1 Flash still used $\sim 10$k--$11$k thinking tokens/call).
+Third, SCM/CED needs simulator branching; this is practical in cyber gyms, but may require world models \citep{ding2025worldmodels} in production.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Conclusion}
+\label{sec:conclusion}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+We presented a causal attribution framework comparing exact Shapley values, Structural Causal Model Counterfactual Effect Decomposition (CED), and nine open-weight and proprietary LLM judges across $64$ mixed-fault cyber-defence cases and $1{,}930$ simulator-evaluated verdicts.
+Open-weight reasoning models match or outperform proprietary models and reliably capture the true mistake within their top-10 candidates (up to $87.0\%$ recall), yet all log-only LLMs exhibit strong early-window bias, high spurious rule-blame ($59\%$--$80\%$), and $3\times$--$30\times$ lower counterfactual reward recovery than SCM/CED.
+Pairing open-weight LLM candidate proposals with targeted SCM verification offers a practical, low-cost path toward accurate and explainable multi-agent failure attribution.
+
+% ---- End of the 8-page main body. Nothing below counts toward the limit. ----
+
+% Acknowledgements should only appear in the accepted version.
+% \section*{Acknowledgements}
+
+\section*{Contributions}
+N.P. set up the training environment, default policy rulebook, and Shapley scoring. Z.X. implemented the LLM as judge attribution. I.R. implemented the counterfactual framework. All authors contributed to running experiments, drafting of the final report, presentation, and abstract. 
+
+\section*{AI Use Statement}
+The authors made use of frontier AI models (Claude Opus, Gemini Neon) in assembling parts of the final project. The major focus was on rapidly iterating on experiments and taking ideas from inception to best practices in scripting and code and generating visualizations. The authors used a combination of human and AI writing with heavy steering all throughout the report to ensure fidelity to our intended goals and coherently articulating our key findings while being consistent with our codebase.
+
+% \section*{Impact Statement}
+% Improving causal failure attribution for multi-agent autonomous cyber defense systems helps human operators audit, debug, and safely govern automated responders. Conversely, over-relying on uncalibrated LLM judges that hallucinate blame or confuse benign rule omissions with causal faults could misdirect incident response; our counterfactual oracle evaluation and clean-twin controls are explicitly designed to surface and mitigate these failure modes.
+
+\bibliography{references}
+\bibliographystyle{unsrtnat}
+
+\end{document}
