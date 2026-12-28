@@ -5,3 +5,4 @@ __pycache__/
 *.egg-info/
 jaxborg-exp/
 mlruns/
+.DS_Store
