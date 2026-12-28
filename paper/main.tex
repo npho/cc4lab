@@ -98,7 +98,7 @@
 
   \vskip 0.06in
   {\centering
-    \includegraphics[width=0.83\textwidth]{figures/fig_overview.pdf}
+    \includegraphics[width=0.83\textwidth]{figures/overview.pdf}
     \captionof{figure}{Overview of our evaluation framework. \textbf{Left:} failure window with a planted mistake at $t^*$. \textbf{Middle:} simulator-backed attribution (Shapley, SCM/CED) vs.\ log-only LLM judges. \textbf{Right:} simulator replay audits recovered reward and causal validity.}
     \label{fig:overview}\par}
   \vskip 0.14in
@@ -427,7 +427,7 @@ Note that \cref{tab:ced-mechanisms}'s pathway columns sum to \textbf{Exp.} (exac
 \label{sec:res-main}
 \begin{figure*}[!t]
   \centering
-  \includegraphics[width=0.85\textwidth]{figures/fig_judge_accuracy.pdf}
+  \includegraphics[width=0.85\textwidth]{figures/judge_accuracy.pdf}
   \caption{LLM judges vs.\ SCM/CED on the $n=64$ mixed-fault benchmark ($32$ \texttt{bad\_block}, $27$ \texttt{bad\_allow}, $5$ \texttt{ignore\_alert}; error bars show $\pm 1$ SE). \textbf{(a)}~Share of cases where the single \texttt{all\_at\_once} verdict names the right agent within $5$ steps of the planted mistake (blue) versus where the planted mistake appears anywhere in the $10$ ranked candidates under \texttt{ranked\_audit} (orange striped). \textbf{(b)}~Share of verdicts placed in the first $5$ steps of the window, where zero mistakes are planted. $^*$Kimi~K3 completed $n=46$ cases before proxy budget exhaustion.}
   \label{fig:judge-accuracy}
   \vskip -0.05in
@@ -582,7 +582,7 @@ Only \textbf{GPT-5.6 sol} improves when proposing its own fix ($+5.8 \to +11.2$ 
 
 \begin{figure}[!t]
   \centering
-  \includegraphics[width=0.80\columnwidth]{figures/fig_judge_gain.pdf}
+  \includegraphics[width=0.80\columnwidth]{figures/judge_gain.pdf}
   \caption{Team reward recovered in the observed episode when the blamed decision is changed in the simulator ($n=64$, $1{,}930$ audited verdicts; bars show $\pm 1$ SE). Under \texttt{all\_at\_once} (blue) the oracle tries the best action at the blamed step; under \texttt{cf\_cot} (orange striped) it executes the action the judge proposed. $^*$Kimi~K3: $n=46$; DeepSeek~v4.1 Flash: $n=59$ (\texttt{all}) / $47$ (\texttt{cf}) parseable verdicts.}
   \label{fig:judge-gain}
   \vskip -0.05in
